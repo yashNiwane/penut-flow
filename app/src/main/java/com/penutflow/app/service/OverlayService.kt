@@ -1,6 +1,5 @@
 package com.penutflow.app.service
 
-import android.animation.ValueAnimator
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -42,7 +41,6 @@ class OverlayService : Service() {
     private lateinit var windowManager: WindowManager
     private lateinit var layoutParams: WindowManager.LayoutParams
     private var pillView: OverlayPillView? = null
-    private var snapAnimator: ValueAnimator? = null
 
     private var isDragging = false
     private var isOverlayShown = false
@@ -67,7 +65,6 @@ class OverlayService : Service() {
         app.dictation.preloadActiveModel()
         _isRunning.value = true
 
-        // Combine dictation state, installed language state, overlay mode, and keyboard visibility
         scope.launch {
             val baseFlow = combine(
                 app.dictation.state,
@@ -93,20 +90,32 @@ class OverlayService : Service() {
                 )
             }
 
+            val configFlow = combine(
+                app.prefs.overlayMode,
+                app.prefs.hasCustomOverlayPos
+            ) { mode, hasCustom ->
+                mode to hasCustom
+            }
+
             combine(
                 baseFlow,
-                app.prefs.overlayMode,
+                configFlow,
                 PenutAccessibilityService.serviceRunning,
                 PenutAccessibilityService.imeState
-            ) { packet, mode, a11yRunning, ime ->
+            ) { packet, (mode, hasCustomPos), a11yRunning, ime ->
                 val shouldShow = when {
                     packet.phase != DictationPhase.IDLE -> true
                     mode == OverlayMode.ALWAYS -> true
-                    // Keyboard-only mode requires Accessibility IME tracking; fallback to visible if off
                     !a11yRunning -> true
                     else -> ime.visible
                 }
-                DisplayState(packet, shouldShow, ime.visible && a11yRunning, ime.keyboardTopPx, mode)
+                DisplayState(
+                    packet = packet,
+                    shouldShow = shouldShow,
+                    keyboardDocked = ime.visible && a11yRunning,
+                    keyboardTopPx = ime.keyboardTopPx,
+                    hasCustomPos = hasCustomPos
+                )
             }.collect { ds ->
                 val v = pillView ?: return@collect
                 v.updateState(
@@ -116,8 +125,8 @@ class OverlayService : Service() {
                     ds.packet.amplitude,
                     ds.packet.isLiveTyping
                 )
+                positionForState(ds.hasCustomPos, ds.keyboardDocked, ds.keyboardTopPx, app)
                 updateVisibility(ds.shouldShow)
-                positionForState(ds.keyboardDocked, ds.keyboardTopPx, app)
             }
         }
     }
@@ -133,7 +142,6 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         _isRunning.value = false
-        snapAnimator?.cancel()
         scope.cancel()
         pillView?.let { v ->
             try {
@@ -150,11 +158,22 @@ class OverlayService : Service() {
 
     private fun attachOverlayView(app: PenutFlowApp) {
         val dm = resources.displayMetrics
-        val margin = (10f * dm.density).toInt()
-        val defaultY = (dm.heightPixels * 0.45f).toInt()
-        val savedY = app.prefs.getOverlayY(defaultY).coerceIn(margin * 3, dm.heightPixels - margin * 8)
-        val onRight = app.prefs.getOverlayOnRight()
+        val margin = (8f * dm.density).toInt()
         val estWidth = (68f * dm.density).toInt()
+        val estHeight = (66f * dm.density).toInt()
+
+        val initialX = if (app.prefs.hasCustomOverlayPosition()) {
+            (app.prefs.getOverlayCenterX(dm.widthPixels - estWidth / 2 - margin) - estWidth / 2)
+                .coerceIn(0, (dm.widthPixels - estWidth).coerceAtLeast(0))
+        } else {
+            (dm.widthPixels - estWidth - margin).coerceAtLeast(margin)
+        }
+        val initialY = if (app.prefs.hasCustomOverlayPosition()) {
+            (app.prefs.getOverlayBottomY((dm.heightPixels * 0.5f).toInt()) - estHeight)
+                .coerceIn(margin * 2, (dm.heightPixels - estHeight - margin * 2).coerceAtLeast(margin * 2))
+        } else {
+            (dm.heightPixels * 0.45f).toInt()
+        }
 
         layoutParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -164,8 +183,8 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = if (onRight) dm.widthPixels - estWidth - margin else margin
-            y = savedY
+            x = initialX
+            y = initialY
         }
 
         val view = OverlayPillView(
@@ -183,7 +202,6 @@ class OverlayService : Service() {
             onStopTap = { app.dictation.stopDictation(insertIntoTarget = true) },
             onDragStart = {
                 isDragging = true
-                snapAnimator?.cancel()
                 dragStartX = layoutParams.x
                 dragStartY = layoutParams.y
                 dragOriginRawX = Float.NaN
@@ -194,8 +212,8 @@ class OverlayService : Service() {
                     dragOriginRawX = rawX
                     dragOriginRawY = rawY
                 }
-                val viewW = pillView?.width ?: estWidth
-                val viewH = pillView?.height ?: estWidth
+                val viewW = pillView?.width?.takeIf { it > 0 } ?: estWidth
+                val viewH = pillView?.height?.takeIf { it > 0 } ?: estHeight
                 layoutParams.x = (dragStartX + (rawX - dragOriginRawX).toInt())
                     .coerceIn(0, (dm.widthPixels - viewW).coerceAtLeast(0))
                 layoutParams.y = (dragStartY + (rawY - dragOriginRawY).toInt())
@@ -204,11 +222,22 @@ class OverlayService : Service() {
             },
             onDragEnd = { _, _ ->
                 isDragging = false
-                snapToEdge(app)
+                // Persist the exact spot where the user dropped the pill (center X + bottom Y anchor)
+                val v = pillView ?: return@OverlayPillView
+                val viewW = if (v.width > 0) v.width else v.expectedWidthPx()
+                val viewH = if (v.height > 0) v.height else v.expectedHeightPx()
+                val clampedX = layoutParams.x.coerceIn(0, (dm.widthPixels - viewW).coerceAtLeast(0))
+                val clampedY = layoutParams.y.coerceIn(margin * 2, (dm.heightPixels - viewH - margin * 2).coerceAtLeast(margin * 2))
+                layoutParams.x = clampedX
+                layoutParams.y = clampedY
+                safeUpdateLayout()
+                app.prefs.saveCustomOverlayAnchor(
+                    centerX = clampedX + viewW / 2,
+                    bottomY = clampedY + viewH
+                )
             }
         )
 
-        // Start hidden when keyboard-only mode + accessibility are active so it animates in on keyboard open
         val startHidden = app.prefs.overlayMode.value == OverlayMode.KEYBOARD &&
             PenutAccessibilityService.isRunning &&
             !PenutAccessibilityService.imeState.value.visible
@@ -216,9 +245,9 @@ class OverlayService : Service() {
         if (startHidden) {
             view.visibility = View.GONE
             view.alpha = 0f
-            view.scaleX = 0.65f
-            view.scaleY = 0.65f
-            view.translationY = 18f * dm.density
+            view.scaleX = 0.72f
+            view.scaleY = 0.72f
+            view.translationY = 12f * dm.density
             isOverlayShown = false
         } else {
             isOverlayShown = true
@@ -233,29 +262,29 @@ class OverlayService : Service() {
         if (shouldShow == isOverlayShown) return
         isOverlayShown = shouldShow
         v.animate().cancel()
-        val risePx = 18f * resources.displayMetrics.density
+        val risePx = 12f * resources.displayMetrics.density
 
         if (shouldShow) {
             v.visibility = View.VISIBLE
             v.alpha = 0f
-            v.scaleX = 0.68f
-            v.scaleY = 0.68f
+            v.scaleX = 0.74f
+            v.scaleY = 0.74f
             v.translationY = risePx
             v.animate()
                 .alpha(1f)
                 .scaleX(1f)
                 .scaleY(1f)
                 .translationY(0f)
-                .setDuration(260L)
-                .setInterpolator(OvershootInterpolator(1.25f))
+                .setDuration(165L)
+                .setInterpolator(OvershootInterpolator(1.15f))
                 .start()
         } else {
             v.animate()
                 .alpha(0f)
-                .scaleX(0.68f)
-                .scaleY(0.68f)
-                .translationY(risePx * 0.7f)
-                .setDuration(180L)
+                .scaleX(0.74f)
+                .scaleY(0.74f)
+                .translationY(risePx * 0.6f)
+                .setDuration(140L)
                 .setInterpolator(DecelerateInterpolator())
                 .withEndAction {
                     if (!isOverlayShown) {
@@ -266,56 +295,38 @@ class OverlayService : Service() {
         }
     }
 
-    private fun snapToEdge(app: PenutFlowApp) {
-        val v = pillView ?: return
-        val dm = resources.displayMetrics
-        val margin = (8f * dm.density).toInt()
-        val viewW = if (v.width > 0) v.width else v.expectedWidthPx()
-        val centerX = layoutParams.x + viewW / 2
-        val onRight = centerX >= dm.widthPixels / 2
-        val targetX = if (onRight) (dm.widthPixels - viewW - margin).coerceAtLeast(margin) else margin
-        val startX = layoutParams.x
-
-        app.prefs.saveOverlayPosition(targetX, layoutParams.y, onRight)
-
-        snapAnimator?.cancel()
-        snapAnimator = ValueAnimator.ofInt(startX, targetX).apply {
-            duration = 220L
-            interpolator = OvershootInterpolator(0.9f)
-            addUpdateListener { anim ->
-                layoutParams.x = anim.animatedValue as Int
-                safeUpdateLayout()
-            }
-            start()
-        }
-    }
-
     private fun positionForState(
+        hasCustomPos: Boolean,
         keyboardDocked: Boolean,
         keyboardTopPx: Int,
         app: PenutFlowApp
     ) {
-        if (isDragging || snapAnimator?.isRunning == true) return
+        if (isDragging) return
         val v = pillView ?: return
         val dm = resources.displayMetrics
         val margin = (8f * dm.density).toInt()
         val targetW = v.expectedWidthPx()
         val targetH = v.expectedHeightPx()
-        val onRight = app.prefs.getOverlayOnRight()
 
-        val nextX = if (onRight) {
-            (dm.widthPixels - targetW - margin).coerceAtLeast(margin)
+        val nextX: Int
+        val nextY: Int
+        if (hasCustomPos) {
+            // Stay right at the user's chosen anchor (centered horizontally, anchored at bottom so
+            // the live speech layer grows upward without pushing the pill out of place)
+            val anchorCx = app.prefs.getOverlayCenterX(dm.widthPixels - targetW / 2 - margin)
+            val anchorBottom = app.prefs.getOverlayBottomY((dm.heightPixels * 0.5f).toInt())
+            nextX = (anchorCx - targetW / 2).coerceIn(0, (dm.widthPixels - targetW).coerceAtLeast(0))
+            nextY = (anchorBottom - targetH).coerceIn(margin * 2, (dm.heightPixels - targetH - margin * 2).coerceAtLeast(margin * 2))
         } else {
-            margin
-        }
-
-        // Dock cleanly right above the keyboard top edge when IME is open
-        val nextY = if (keyboardDocked && keyboardTopPx > targetH + margin * 2) {
-            (keyboardTopPx - targetH - (4f * dm.density).toInt())
-                .coerceIn(margin * 3, (dm.heightPixels - targetH - margin * 2).coerceAtLeast(margin * 3))
-        } else {
-            app.prefs.getOverlayY((dm.heightPixels * 0.45f).toInt())
-                .coerceIn(margin * 3, (dm.heightPixels - targetH - margin * 2).coerceAtLeast(margin * 3))
+            // Default position before the user moves it: right side just above the keyboard
+            nextX = (dm.widthPixels - targetW - margin).coerceAtLeast(margin)
+            nextY = if (keyboardDocked && keyboardTopPx > targetH + margin * 2) {
+                (keyboardTopPx - targetH - (4f * dm.density).toInt())
+                    .coerceIn(margin * 2, (dm.heightPixels - targetH - margin * 2).coerceAtLeast(margin * 2))
+            } else {
+                (dm.heightPixels * 0.45f).toInt()
+                    .coerceIn(margin * 2, (dm.heightPixels - targetH - margin * 2).coerceAtLeast(margin * 2))
+            }
         }
 
         if (layoutParams.x != nextX || layoutParams.y != nextY) {
@@ -411,7 +422,7 @@ class OverlayService : Service() {
         val shouldShow: Boolean,
         val keyboardDocked: Boolean,
         val keyboardTopPx: Int,
-        val mode: OverlayMode
+        val hasCustomPos: Boolean
     )
 
     companion object {

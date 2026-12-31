@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -63,6 +64,7 @@ fun SettingsScreen(
     hapticsEnabled: Boolean,
     insertMode: InsertMode,
     overlayMode: OverlayMode,
+    hasCustomOverlayPos: Boolean,
     history: List<HistoryItem>,
     onRequestMic: () -> Unit,
     onRequestOverlay: () -> Unit,
@@ -74,6 +76,7 @@ fun SettingsScreen(
     onSetHaptics: (Boolean) -> Unit,
     onSetInsertMode: (InsertMode) -> Unit,
     onSetOverlayMode: (OverlayMode) -> Unit,
+    onResetOverlayPosition: () -> Unit,
     onCopyHistory: (String) -> Unit,
     onDeleteHistory: (Long) -> Unit,
     onClearHistory: () -> Unit
@@ -175,6 +178,35 @@ fun SettingsScreen(
                     selectedIndex = if (insertMode == InsertMode.AUTO) 0 else 1,
                     onSelect = { idx -> onSetInsertMode(if (idx == 0) InsertMode.AUTO else InsertMode.COPY) }
                 )
+            }
+            if (hasCustomOverlayPos) {
+                RowDivider()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onResetOverlayPosition)
+                        .padding(horizontal = 14.dp, vertical = 13.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        tint = PenutColors.InkSecondary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Spacer(modifier = Modifier.size(12.dp))
+                    Text(
+                        text = "Reset pill position",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = PenutColors.InkTertiary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
             RowDivider()
             ToggleSettingRow(

@@ -62,6 +62,9 @@ class AppPrefs(context: Context) {
     private val _overlayDesired = MutableStateFlow(prefs.getBoolean(KEY_OVERLAY_DESIRED, false))
     val overlayDesired: StateFlow<Boolean> = _overlayDesired.asStateFlow()
 
+    private val _hasCustomOverlayPos = MutableStateFlow(prefs.getBoolean(KEY_OVERLAY_CUSTOM, false))
+    val hasCustomOverlayPos: StateFlow<Boolean> = _hasCustomOverlayPos.asStateFlow()
+
     private val _history = MutableStateFlow(readHistory())
     val history: StateFlow<List<HistoryItem>> = _history.asStateFlow()
 
@@ -109,16 +112,27 @@ class AppPrefs(context: Context) {
         _overlayDesired.value = desired
     }
 
-    fun saveOverlayPosition(x: Int, y: Int, onRight: Boolean) {
+    fun saveCustomOverlayAnchor(centerX: Int, bottomY: Int) {
         prefs.edit()
-            .putInt(KEY_OVERLAY_X, x)
-            .putInt(KEY_OVERLAY_Y, y)
-            .putBoolean(KEY_OVERLAY_RIGHT, onRight)
+            .putBoolean(KEY_OVERLAY_CUSTOM, true)
+            .putInt(KEY_OVERLAY_CENTER_X, centerX)
+            .putInt(KEY_OVERLAY_BOTTOM_Y, bottomY)
             .apply()
+        _hasCustomOverlayPos.value = true
     }
 
-    fun getOverlayY(defaultY: Int): Int = prefs.getInt(KEY_OVERLAY_Y, defaultY)
-    fun getOverlayOnRight(): Boolean = prefs.getBoolean(KEY_OVERLAY_RIGHT, true)
+    fun resetOverlayPosition() {
+        prefs.edit()
+            .putBoolean(KEY_OVERLAY_CUSTOM, false)
+            .remove(KEY_OVERLAY_CENTER_X)
+            .remove(KEY_OVERLAY_BOTTOM_Y)
+            .apply()
+        _hasCustomOverlayPos.value = false
+    }
+
+    fun hasCustomOverlayPosition(): Boolean = prefs.getBoolean(KEY_OVERLAY_CUSTOM, false)
+    fun getOverlayCenterX(defaultCenterX: Int): Int = prefs.getInt(KEY_OVERLAY_CENTER_X, defaultCenterX)
+    fun getOverlayBottomY(defaultBottomY: Int): Int = prefs.getInt(KEY_OVERLAY_BOTTOM_Y, defaultBottomY)
 
     fun addHistory(text: String, langBadge: String) {
         val clean = text.trim()
@@ -187,9 +201,9 @@ class AppPrefs(context: Context) {
         private const val KEY_INSERT_MODE = "insert_mode"
         private const val KEY_OVERLAY_MODE = "overlay_mode"
         private const val KEY_OVERLAY_DESIRED = "overlay_desired"
-        private const val KEY_OVERLAY_X = "overlay_x"
-        private const val KEY_OVERLAY_Y = "overlay_y"
-        private const val KEY_OVERLAY_RIGHT = "overlay_right"
+        private const val KEY_OVERLAY_CUSTOM = "overlay_custom_pos"
+        private const val KEY_OVERLAY_CENTER_X = "overlay_center_x"
+        private const val KEY_OVERLAY_BOTTOM_Y = "overlay_bottom_y"
         private const val KEY_HISTORY = "history_json"
         private const val MAX_HISTORY = 30
     }

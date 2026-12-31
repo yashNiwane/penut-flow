@@ -23,8 +23,9 @@ data class ImeState(
 )
 
 /**
- * Tracks soft keyboard (IME) visibility and provides real-time live typing
- * directly into the currently focused editable field across apps.
+ * Tracks soft keyboard (IME) visibility rapidly across apps (including WhatsApp)
+ * and streams real-time text directly into the focused input field while properly
+ * ignoring placeholder hint text such as WhatsApp's "Message" label.
  */
 class PenutAccessibilityService : AccessibilityService() {
 
@@ -32,6 +33,7 @@ class PenutAccessibilityService : AccessibilityService() {
     private val rect = Rect()
 
     private var pendingHideRunnable: Runnable? = null
+    private val imeProbeRunnables = mutableListOf<Runnable>()
 
     private data class LiveSession(
         val windowId: Int,
@@ -59,10 +61,16 @@ class PenutAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         when (event.eventType) {
-            AccessibilityEvent.TYPE_WINDOWS_CHANGED,
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
-            AccessibilityEvent.TYPE_VIEW_FOCUSED -> {
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
                 scheduleImeCheck()
+            }
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+            AccessibilityEvent.TYPE_VIEW_FOCUSED,
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
+                scheduleImeCheck()
+                // WhatsApp and some chat apps animate the IME window in after focus/click;
+                // probe quickly so the overlay appears with minimal latency.
+                scheduleFollowUpProbes()
             }
             else -> Unit
         }
@@ -73,7 +81,7 @@ class PenutAccessibilityService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        handler.removeCallbacksAndMessages(null)
+        clearPendingCallbacks()
         liveSession = null
         if (instance === this) {
             instance = null
@@ -84,7 +92,7 @@ class PenutAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        handler.removeCallbacksAndMessages(null)
+        clearPendingCallbacks()
         liveSession = null
         if (instance === this) {
             instance = null
@@ -94,13 +102,32 @@ class PenutAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
+    private fun clearPendingCallbacks() {
+        handler.removeCallbacksAndMessages(null)
+        pendingHideRunnable = null
+        imeProbeRunnables.clear()
+    }
+
+    private fun scheduleFollowUpProbes() {
+        imeProbeRunnables.forEach { handler.removeCallbacks(it) }
+        imeProbeRunnables.clear()
+        val delays = longArrayOf(45L, 120L, 240L, 420L)
+        for (d in delays) {
+            val r = Runnable {
+                scheduleImeCheck()
+            }
+            imeProbeRunnables.add(r)
+            handler.postDelayed(r, d)
+        }
+    }
+
     private fun scheduleImeCheck() {
         val (visible, topPx) = detectIme()
         if (visible) {
             pendingHideRunnable?.let { handler.removeCallbacks(it) }
             pendingHideRunnable = null
             val current = _imeState.value
-            if (!current.visible || kotlin.math.abs(current.keyboardTopPx - topPx) > 12) {
+            if (!current.visible || kotlin.math.abs(current.keyboardTopPx - topPx) > 10) {
                 _imeState.value = ImeState(visible = true, keyboardTopPx = topPx)
             }
         } else {
@@ -108,8 +135,8 @@ class PenutAccessibilityService : AccessibilityService() {
             if (pendingHideRunnable == null && _imeState.value.visible) {
                 val r = Runnable {
                     pendingHideRunnable = null
-                    val (stillHiddenCheckVisible, latestTop) = detectIme()
-                    if (!stillHiddenCheckVisible) {
+                    val (stillVisible, latestTop) = detectIme()
+                    if (!stillVisible) {
                         _imeState.value = ImeState(visible = false, keyboardTopPx = 0)
                     } else {
                         _imeState.value = ImeState(visible = true, keyboardTopPx = latestTop)
@@ -134,7 +161,7 @@ class PenutAccessibilityService : AccessibilityService() {
             if (win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
                 win.getBoundsInScreen(rect)
                 // Guard against zero-height hidden IME windows some OEM keyboards retain
-                if (rect.height() > 120) {
+                if (rect.height() > 60) {
                     imeTop = rect.top
                     found = true
                     break
@@ -147,10 +174,11 @@ class PenutAccessibilityService : AccessibilityService() {
     private fun startLiveInternal(): Boolean {
         val node = findFocusedEditableNode() ?: return false
         return try {
+            node.refresh()
             val existing = readNodeText(node)
             val selStart = node.textSelectionStart
             val selEnd = node.textSelectionEnd
-            val hasSelection = selStart in 0..existing.length && selEnd in 0..existing.length
+            val hasSelection = existing.isNotEmpty() && selStart in 0..existing.length && selEnd in 0..existing.length
             val start = if (hasSelection) minOf(selStart, selEnd) else existing.length
             val end = if (hasSelection) maxOf(selStart, selEnd) else existing.length
 
@@ -209,7 +237,6 @@ class PenutAccessibilityService : AccessibilityService() {
                 session.lastUpdateMs = now
                 if (clean.isNotEmpty()) session.hasWrittenAnything = true
             } else if (!session.hasWrittenAnything) {
-                // Node rejects ACTION_SET_TEXT (e.g., WebView/Chrome): wait for finish and paste once
                 session.setTextSupported = false
             }
             ok
@@ -223,7 +250,6 @@ class PenutAccessibilityService : AccessibilityService() {
         liveSession = null
         val text = rawFinalText.trim()
         if (text.isEmpty()) {
-            // If we streamed draft words but final result is empty, restore original field content
             if (session != null && session.hasWrittenAnything && session.setTextSupported) {
                 val node = findFocusedEditableNode()
                 if (node != null && node.windowId == session.windowId) {
@@ -270,10 +296,11 @@ class PenutAccessibilityService : AccessibilityService() {
 
         val node = findFocusedEditableNode() ?: return false
         return try {
+            node.refresh()
             val existing = readNodeText(node)
             val selStart = node.textSelectionStart
             val selEnd = node.textSelectionEnd
-            val hasSelection = selStart in 0..existing.length && selEnd in 0..existing.length
+            val hasSelection = existing.isNotEmpty() && selStart in 0..existing.length && selEnd in 0..existing.length
             val start = if (hasSelection) minOf(selStart, selEnd) else existing.length
             val end = if (hasSelection) maxOf(selStart, selEnd) else existing.length
 
@@ -295,12 +322,43 @@ class PenutAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * Reads genuine user-entered text and strips placeholder hints even on apps
+     * (like WhatsApp on One UI) that report hint text in node.text without always
+     * setting isShowingHintText = true.
+     */
     private fun readNodeText(node: AccessibilityNodeInfo): String {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && node.isShowingHintText) {
-            ""
-        } else {
-            node.text?.toString().orEmpty()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && node.isShowingHintText) {
+            return ""
         }
+        val raw = node.text?.toString().orEmpty()
+        if (raw.isEmpty()) return ""
+
+        val selStart = node.textSelectionStart
+        val selEnd = node.textSelectionEnd
+        val emptyCursor = selStart <= 0 && selEnd <= 0
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val hint = node.hintText?.toString()
+            if (!hint.isNullOrEmpty() && raw == hint && (emptyCursor || (selStart == 0 && selEnd == raw.length))) {
+                return ""
+            }
+        }
+
+        val desc = node.contentDescription?.toString()
+        if (!desc.isNullOrEmpty() && raw == desc && emptyCursor) {
+            return ""
+        }
+
+        // Extra guard for WhatsApp's composer EditText when hintText isn't populated separately
+        val resId = node.viewIdResourceName
+        if (resId != null && resId.contains(":id/entry") && emptyCursor &&
+            (raw.equals("Message", ignoreCase = true) || raw.equals("Type a message", ignoreCase = true))
+        ) {
+            return ""
+        }
+
+        return raw
     }
 
     private fun applySetText(node: AccessibilityNodeInfo, updated: String, cursor: Int): Boolean {

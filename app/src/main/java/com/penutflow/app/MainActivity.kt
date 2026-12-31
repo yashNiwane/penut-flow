@@ -124,6 +124,7 @@ private fun PenutFlowRoot(
     val haptics by app.prefs.hapticsEnabled.collectAsState()
     val insertMode by app.prefs.insertMode.collectAsState()
     val overlayMode by app.prefs.overlayMode.collectAsState()
+    val hasCustomOverlayPos by app.prefs.hasCustomOverlayPos.collectAsState()
     val history by app.prefs.history.collectAsState()
 
     val installedIds by app.modelManager.installedPackIds.collectAsState()
@@ -292,6 +293,7 @@ private fun PenutFlowRoot(
                                 hapticsEnabled = haptics,
                                 insertMode = insertMode,
                                 overlayMode = overlayMode,
+                                hasCustomOverlayPos = hasCustomOverlayPos,
                                 history = history,
                                 onRequestMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                                 onRequestOverlay = { openOverlaySettings() },
@@ -303,6 +305,7 @@ private fun PenutFlowRoot(
                                 onSetHaptics = { app.prefs.setHapticsEnabled(it) },
                                 onSetInsertMode = { app.prefs.setInsertMode(it) },
                                 onSetOverlayMode = { app.prefs.setOverlayMode(it) },
+                                onResetOverlayPosition = { app.prefs.resetOverlayPosition() },
                                 onCopyHistory = { app.dictation.copyToClipboard(it) },
                                 onDeleteHistory = { app.prefs.deleteHistoryItem(it) },
                                 onClearHistory = { app.prefs.clearHistory() }
