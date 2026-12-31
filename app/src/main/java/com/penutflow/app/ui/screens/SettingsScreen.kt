@@ -1,6 +1,7 @@
 package com.penutflow.app.ui.screens
 
 import android.os.Build
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsNone
@@ -48,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import com.penutflow.app.BuildConfig
 import com.penutflow.app.data.HistoryItem
 import com.penutflow.app.data.InsertMode
+import com.penutflow.app.data.OverlayMode
 import com.penutflow.app.ui.components.SegmentedChoiceRow
 import com.penutflow.app.ui.theme.PenutColors
 import com.penutflow.app.util.PermissionStatus
@@ -59,6 +62,7 @@ fun SettingsScreen(
     useParagraphs: Boolean,
     hapticsEnabled: Boolean,
     insertMode: InsertMode,
+    overlayMode: OverlayMode,
     history: List<HistoryItem>,
     onRequestMic: () -> Unit,
     onRequestOverlay: () -> Unit,
@@ -69,6 +73,7 @@ fun SettingsScreen(
     onSetUseParagraphs: (Boolean) -> Unit,
     onSetHaptics: (Boolean) -> Unit,
     onSetInsertMode: (InsertMode) -> Unit,
+    onSetOverlayMode: (OverlayMode) -> Unit,
     onCopyHistory: (String) -> Unit,
     onDeleteHistory: (Long) -> Unit,
     onClearHistory: () -> Unit
@@ -77,6 +82,7 @@ fun SettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
+            .animateContentSize()
             .padding(horizontal = 20.dp)
             .padding(top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -95,6 +101,88 @@ fun SettingsScreen(
             }
             RowDivider()
             PermSettingRow(Icons.Rounded.AccessibilityNew, "Auto-insert", permissions.accessibility, onRequestAccessibility)
+        }
+
+        SectionGroup(title = "Overlay") {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Keyboard,
+                    contentDescription = null,
+                    tint = PenutColors.InkSecondary,
+                    modifier = Modifier.size(19.dp)
+                )
+                Spacer(modifier = Modifier.size(12.dp))
+                Text(
+                    text = "Show",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                SegmentedChoiceRow(
+                    options = listOf("Keyboard", "Always"),
+                    selectedIndex = if (overlayMode == OverlayMode.KEYBOARD) 0 else 1,
+                    onSelect = { idx -> onSetOverlayMode(if (idx == 0) OverlayMode.KEYBOARD else OverlayMode.ALWAYS) }
+                )
+            }
+            if (overlayMode == OverlayMode.KEYBOARD && !permissions.accessibility) {
+                RowDivider()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onRequestAccessibility)
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = "Enable Auto-insert for keyboard detection",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PenutColors.Accent,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = PenutColors.Accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            RowDivider()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = null,
+                    tint = PenutColors.InkSecondary,
+                    modifier = Modifier.size(19.dp)
+                )
+                Spacer(modifier = Modifier.size(12.dp))
+                Text(
+                    text = "Output",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                SegmentedChoiceRow(
+                    options = listOf("Auto", "Copy"),
+                    selectedIndex = if (insertMode == InsertMode.AUTO) 0 else 1,
+                    onSelect = { idx -> onSetInsertMode(if (idx == 0) InsertMode.AUTO else InsertMode.COPY) }
+                )
+            }
+            RowDivider()
+            ToggleSettingRow(
+                icon = Icons.Rounded.Vibration,
+                title = "Haptics",
+                checked = hapticsEnabled,
+                onCheckedChange = onSetHaptics
+            )
         }
 
         SectionGroup(title = "Recognition") {
@@ -128,40 +216,6 @@ fun SettingsScreen(
                 title = "Paragraphs",
                 checked = useParagraphs,
                 onCheckedChange = onSetUseParagraphs
-            )
-        }
-
-        SectionGroup(title = "Output") {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ContentCopy,
-                    contentDescription = null,
-                    tint = PenutColors.InkSecondary,
-                    modifier = Modifier.size(19.dp)
-                )
-                Spacer(modifier = Modifier.size(12.dp))
-                Text(
-                    text = "Mode",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f)
-                )
-                SegmentedChoiceRow(
-                    options = listOf("Auto", "Copy"),
-                    selectedIndex = if (insertMode == InsertMode.AUTO) 0 else 1,
-                    onSelect = { idx -> onSetInsertMode(if (idx == 0) InsertMode.AUTO else InsertMode.COPY) }
-                )
-            }
-            RowDivider()
-            ToggleSettingRow(
-                icon = Icons.Rounded.Vibration,
-                title = "Haptics",
-                checked = hapticsEnabled,
-                onCheckedChange = onSetHaptics
             )
         }
 

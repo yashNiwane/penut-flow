@@ -1,5 +1,7 @@
 package com.penutflow.app.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,30 +78,39 @@ fun ReactiveWaveBars(
     color: Color = PenutColors.Accent
 ) {
     Canvas(modifier = modifier) {
-        val count = 5
-        val barW = 4.dp.toPx()
-        val gap = 9.dp.toPx()
+        val count = 7
+        val barW = 3.8.dp.toPx()
+        val gap = 7.2.dp.toPx()
         val totalW = count * barW + (count - 1) * gap
         val startX = (size.width - totalW) / 2f
         val cy = size.height / 2f
         val radius = CornerRadius(barW / 2f, barW / 2f)
 
         for (i in 0 until count) {
-            val offsetIdx = i - 2
+            val offsetIdx = i - 3
             val weight = when (abs(offsetIdx)) {
                 0 -> 1f
-                1 -> 0.76f
-                else -> 0.50f
+                1 -> 0.84f
+                2 -> 0.62f
+                else -> 0.40f
             }
             val barH = if (active) {
-                val idleWave = 0.25f + 0.55f * abs(sin(phase * 5.2f + offsetIdx * 0.85f))
-                (size.height * 0.16f) + (size.height * 0.78f * weight * maxOf(0.16f, amplitude * 1.1f + 0.18f * idleWave))
+                val idleWave = 0.28f + 0.62f * abs(sin(phase * 4.8f + offsetIdx * 0.75f))
+                (size.height * 0.14f) + (size.height * 0.82f * weight * maxOf(0.16f, amplitude * 1.05f + 0.20f * idleWave))
             } else {
-                size.height * (0.24f + 0.30f * weight)
+                val breathe = 0.5f + 0.5f * sin(phase + offsetIdx * 0.7f)
+                size.height * (0.20f + 0.28f * weight + 0.06f * breathe)
             }.coerceAtMost(size.height)
 
+            val barColor = when {
+                active && abs(offsetIdx) <= 1 -> color
+                active -> PenutColors.InkPrimary.copy(alpha = 0.85f)
+                offsetIdx == 0 -> color
+                else -> PenutColors.InkPrimary
+            }
+
             drawRoundRect(
-                color = if (i == 2 || active) color else PenutColors.InkPrimary,
+                color = barColor,
                 topLeft = Offset(startX + i * (barW + gap), cy - barH / 2f),
                 size = Size(barW, barH),
                 cornerRadius = radius
@@ -113,9 +125,9 @@ fun CodeBadge(
     highlighted: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val bg = if (highlighted) PenutColors.AccentMuted else PenutColors.SurfaceElevated
-    val border = if (highlighted) PenutColors.AccentBorder else PenutColors.Hairline
-    val fg = if (highlighted) PenutColors.Accent else PenutColors.InkPrimary
+    val bg by animateColorAsState(if (highlighted) PenutColors.AccentMuted else PenutColors.SurfaceElevated, tween(200), label = "badgeBg")
+    val border by animateColorAsState(if (highlighted) PenutColors.AccentBorder else PenutColors.Hairline, tween(200), label = "badgeBorder")
+    val fg by animateColorAsState(if (highlighted) PenutColors.Accent else PenutColors.InkPrimary, tween(200), label = "badgeFg")
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
@@ -149,12 +161,14 @@ fun SegmentedChoiceRow(
     ) {
         options.forEachIndexed { index, label ->
             val selected = index == selectedIndex
+            val bg by animateColorAsState(if (selected) PenutColors.SurfaceElevated else Color.Transparent, tween(180), label = "segBg")
+            val fg by animateColorAsState(if (selected) PenutColors.InkPrimary else PenutColors.InkSecondary, tween(180), label = "segFg")
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .height(30.dp)
                     .clip(RoundedCornerShape(7.dp))
-                    .background(if (selected) PenutColors.SurfaceElevated else Color.Transparent)
+                    .background(bg)
                     .border(
                         width = if (selected) 1.dp else 0.dp,
                         color = if (selected) PenutColors.Hairline else Color.Transparent,
@@ -166,7 +180,7 @@ fun SegmentedChoiceRow(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (selected) PenutColors.InkPrimary else PenutColors.InkSecondary
+                    color = fg
                 )
             }
         }

@@ -23,6 +23,15 @@ enum class InsertMode(val id: String, val label: String) {
     }
 }
 
+enum class OverlayMode(val id: String, val label: String) {
+    KEYBOARD("keyboard", "Keyboard"),
+    ALWAYS("always", "Always");
+
+    companion object {
+        fun fromId(id: String?): OverlayMode = entries.firstOrNull { it.id == id } ?: KEYBOARD
+    }
+}
+
 class AppPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("penut_flow_prefs", Context.MODE_PRIVATE)
 
@@ -46,6 +55,9 @@ class AppPrefs(context: Context) {
 
     private val _insertMode = MutableStateFlow(InsertMode.fromId(prefs.getString(KEY_INSERT_MODE, InsertMode.AUTO.id)))
     val insertMode: StateFlow<InsertMode> = _insertMode.asStateFlow()
+
+    private val _overlayMode = MutableStateFlow(OverlayMode.fromId(prefs.getString(KEY_OVERLAY_MODE, OverlayMode.KEYBOARD.id)))
+    val overlayMode: StateFlow<OverlayMode> = _overlayMode.asStateFlow()
 
     private val _overlayDesired = MutableStateFlow(prefs.getBoolean(KEY_OVERLAY_DESIRED, false))
     val overlayDesired: StateFlow<Boolean> = _overlayDesired.asStateFlow()
@@ -85,6 +97,11 @@ class AppPrefs(context: Context) {
     fun setInsertMode(mode: InsertMode) {
         prefs.edit().putString(KEY_INSERT_MODE, mode.id).apply()
         _insertMode.value = mode
+    }
+
+    fun setOverlayMode(mode: OverlayMode) {
+        prefs.edit().putString(KEY_OVERLAY_MODE, mode.id).apply()
+        _overlayMode.value = mode
     }
 
     fun setOverlayDesired(desired: Boolean) {
@@ -168,6 +185,7 @@ class AppPrefs(context: Context) {
         private const val KEY_PARAGRAPHS = "use_paragraphs"
         private const val KEY_HAPTICS = "haptics_enabled"
         private const val KEY_INSERT_MODE = "insert_mode"
+        private const val KEY_OVERLAY_MODE = "overlay_mode"
         private const val KEY_OVERLAY_DESIRED = "overlay_desired"
         private const val KEY_OVERLAY_X = "overlay_x"
         private const val KEY_OVERLAY_Y = "overlay_y"

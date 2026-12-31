@@ -45,7 +45,8 @@ data class DictationUiState(
     val finalText: String = "",
     val statusLabel: String = "",
     val amplitude: Float = 0f,
-    val isFromOverlay: Boolean = false
+    val isFromOverlay: Boolean = false,
+    val isLiveTyping: Boolean = false
 )
 
 class DictationController(
@@ -61,6 +62,8 @@ class DictationController(
 
     @Volatile
     private var recording = false
+    @Volatile
+    private var liveSessionStarted = false
     private var captureJob: Job? = null
     private var statusResetJob: Job? = null
     private var audioRecord: AudioRecord? = null
@@ -97,11 +100,19 @@ class DictationController(
             return
         }
 
+        // Snapshot target editable field immediately before focus or UI changes
+        liveSessionStarted = if (fromOverlay && prefs.insertMode.value == InsertMode.AUTO) {
+            PenutAccessibilityService.beginLiveSession()
+        } else {
+            false
+        }
+
         val packFile = modelManager.packFile(packId) ?: return
         _state.value = DictationUiState(
             phase = DictationPhase.LOADING,
             statusLabel = "Loading",
-            isFromOverlay = fromOverlay
+            isFromOverlay = fromOverlay,
+            isLiveTyping = liveSessionStarted
         )
 
         captureJob = scope.launch {
@@ -112,6 +123,10 @@ class DictationController(
                 useParagraphs = prefs.useParagraphs.value
             )
             if (loaded.isFailure) {
+                if (liveSessionStarted) {
+                    PenutAccessibilityService.cancelLiveSession()
+                    liveSessionStarted = false
+                }
                 showTransient(DictationPhase.ERROR, "Model error", fromOverlay)
                 return@launch
             }
@@ -121,6 +136,10 @@ class DictationController(
                 beam = prefs.beamWidth.value
             )
             if (sessionResult.isFailure) {
+                if (liveSessionStarted) {
+                    PenutAccessibilityService.cancelLiveSession()
+                    liveSessionStarted = false
+                }
                 showTransient(DictationPhase.ERROR, "Start failed", fromOverlay)
                 return@launch
             }
@@ -128,6 +147,10 @@ class DictationController(
             val record = createAudioRecord()
             if (record == null) {
                 engine.cancelSession()
+                if (liveSessionStarted) {
+                    PenutAccessibilityService.cancelLiveSession()
+                    liveSessionStarted = false
+                }
                 showTransient(DictationPhase.ERROR, "Audio busy", fromOverlay)
                 return@launch
             }
@@ -139,13 +162,15 @@ class DictationController(
             _state.value = DictationUiState(
                 phase = DictationPhase.LISTENING,
                 statusLabel = "Listening",
-                isFromOverlay = fromOverlay
+                isFromOverlay = fromOverlay,
+                isLiveTyping = liveSessionStarted
             )
 
             try {
                 record.startRecording()
                 val shortBuf = ShortArray(CHUNK_SAMPLES)
                 val floatBuf = FloatArray(CHUNK_SAMPLES)
+                var lastStreamed = ""
 
                 while (isActive && recording) {
                     val read = record.read(shortBuf, 0, shortBuf.size)
@@ -157,13 +182,20 @@ class DictationController(
                             sumSq += (v * v).toDouble()
                         }
                         val rms = sqrt(sumSq / read).toFloat()
-                        val normalized = ((rms - 0.008f) * 9.5f).coerceIn(0f, 1f)
+                        val normalized = ((rms - 0.008f) * 10.5f).coerceIn(0f, 1f)
 
                         val snap = engine.pushAudio(floatBuf, read)
+                        val liveText = snap?.combined ?: _state.value.liveText
+
+                        if (recording && liveSessionStarted && liveText != lastStreamed) {
+                            val typed = PenutAccessibilityService.updateLiveSession(liveText)
+                            if (typed) lastStreamed = liveText
+                        }
+
                         if (recording) {
                             _state.value = _state.value.copy(
                                 amplitude = normalized,
-                                liveText = snap?.combined ?: _state.value.liveText
+                                liveText = liveText
                             )
                         }
                     } else if (read < 0) {
@@ -182,6 +214,7 @@ class DictationController(
     fun stopDictation(insertIntoTarget: Boolean) {
         if (!recording && _state.value.phase != DictationPhase.LISTENING) return
         val fromOverlay = _state.value.isFromOverlay
+        val hadLiveSession = liveSessionStarted
         recording = false
         hapticTick()
 
@@ -195,8 +228,12 @@ class DictationController(
         scope.launch {
             prevJob?.join()
             val text = engine.finishSession().trim()
+            liveSessionStarted = false
 
             if (text.isEmpty()) {
+                if (hadLiveSession) {
+                    PenutAccessibilityService.finishLiveSession("")
+                }
                 _state.value = DictationUiState(phase = DictationPhase.IDLE)
                 return@launch
             }
@@ -211,13 +248,25 @@ class DictationController(
             prefs.addHistory(text, badge)
 
             val outcome = if (insertIntoTarget) {
-                if (prefs.insertMode.value == InsertMode.AUTO && PenutAccessibilityService.insertText(text)) {
-                    "Inserted"
+                if (prefs.insertMode.value == InsertMode.AUTO) {
+                    val inserted = if (hadLiveSession) {
+                        PenutAccessibilityService.finishLiveSession(text)
+                    } else {
+                        PenutAccessibilityService.insertText(text)
+                    }
+                    if (inserted) {
+                        "Inserted"
+                    } else {
+                        copyToClipboard(text)
+                        "Copied"
+                    }
                 } else {
+                    if (hadLiveSession) PenutAccessibilityService.cancelLiveSession()
                     copyToClipboard(text)
                     "Copied"
                 }
             } else {
+                if (hadLiveSession) PenutAccessibilityService.cancelLiveSession()
                 copyToClipboard(text)
                 "Copied"
             }
@@ -228,20 +277,26 @@ class DictationController(
                 finalText = text,
                 statusLabel = outcome,
                 amplitude = 0f,
-                isFromOverlay = fromOverlay
+                isFromOverlay = fromOverlay,
+                isLiveTyping = false
             )
-            scheduleIdleReset(1800L)
+            scheduleIdleReset(1500L)
         }
     }
 
     fun cancelDictation() {
         recording = false
+        val hadLiveSession = liveSessionStarted
+        liveSessionStarted = false
         val prevJob = captureJob
         _state.value = DictationUiState(phase = DictationPhase.IDLE)
         scope.launch {
             prevJob?.join()
             stopAndReleaseAudioRecord()
             engine.cancelSession()
+            if (hadLiveSession) {
+                PenutAccessibilityService.cancelLiveSession()
+            }
         }
     }
 
@@ -276,7 +331,7 @@ class DictationController(
             statusLabel = label,
             isFromOverlay = fromOverlay
         )
-        scheduleIdleReset(2000L)
+        scheduleIdleReset(1900L)
     }
 
     private fun scheduleIdleReset(delayMs: Long) {
@@ -287,7 +342,8 @@ class DictationController(
                 _state.value = _state.value.copy(
                     phase = DictationPhase.IDLE,
                     statusLabel = "",
-                    amplitude = 0f
+                    amplitude = 0f,
+                    isLiveTyping = false
                 )
             }
         }
@@ -350,7 +406,7 @@ class DictationController(
                 @Suppress("DEPRECATION")
                 context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
             }
-            vibrator?.vibrate(VibrationEffect.createOneShot(18L, VibrationEffect.DEFAULT_AMPLITUDE))
+            vibrator?.vibrate(VibrationEffect.createOneShot(16L, VibrationEffect.DEFAULT_AMPLITUDE))
         } catch (_: Throwable) {
         }
     }
@@ -358,6 +414,6 @@ class DictationController(
     companion object {
         private const val TAG = "DictationController"
         const val SAMPLE_RATE = 16_000
-        private const val CHUNK_SAMPLES = 2560 // 160 ms per chunk
+        private const val CHUNK_SAMPLES = 1920 // 120 ms chunks for crisp live typing latency
     }
 }

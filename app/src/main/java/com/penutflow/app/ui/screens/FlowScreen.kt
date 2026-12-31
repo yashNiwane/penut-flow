@@ -1,11 +1,22 @@
 package com.penutflow.app.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,7 +55,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.penutflow.app.data.LanguageInfo
@@ -69,12 +84,48 @@ fun FlowScreen(
     val isBusy = dictation.phase == DictationPhase.LOADING || dictation.phase == DictationPhase.PROCESSING
     val hasModel = activeLanguage != null
 
-    val infinite = rememberInfiniteTransition(label = "wave")
+    val infinite = rememberInfiniteTransition(label = "orb_anim")
     val phase by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 6.283f,
-        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
         label = "phase"
+    )
+    val spinDeg by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(2800, easing = LinearEasing), RepeatMode.Restart),
+        label = "spin"
+    )
+    val ripple by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Restart),
+        label = "ripple"
+    )
+
+    val smoothAmp by animateFloatAsState(
+        targetValue = if (isListening) dictation.amplitude else 0f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
+        label = "amp"
+    )
+
+    val orbScale by animateFloatAsState(
+        targetValue = if (isListening) 1.06f + smoothAmp * 0.08f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessLow),
+        label = "orbScale"
+    )
+
+    val orbBg by animateColorAsState(
+        targetValue = if (isListening) PenutColors.AccentMuted else PenutColors.Surface,
+        animationSpec = tween(260),
+        label = "orbBg"
+    )
+
+    val overlayBorder by animateColorAsState(
+        targetValue = if (overlayRunning) PenutColors.AccentBorder else PenutColors.Hairline,
+        animationSpec = tween(240),
+        label = "overlayBorder"
     )
 
     var copiedFlash by remember { mutableStateOf(false) }
@@ -133,41 +184,80 @@ fun FlowScreen(
 
         Spacer(modifier = Modifier.weight(1f))
 
-        // Central tactile dictation orb
+        // Central animated voice orb with concentric breathing ripples + sweep ring
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(210.dp)
+            modifier = Modifier.size(236.dp)
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val rBase = size.minDimension * 0.34f
-                val pulse = if (isListening) (10.dp.toPx() * (0.25f + dictation.amplitude * 0.9f)) else 0f
-                drawCircle(
-                    color = if (isListening) PenutColors.AccentMuted else PenutColors.Hairline.copy(alpha = 0.45f),
-                    radius = rBase + 20.dp.toPx() + pulse,
-                    style = Stroke(width = 1.dp.toPx())
-                )
-                drawCircle(
-                    color = if (isListening) PenutColors.AccentBorder else PenutColors.Hairline.copy(alpha = 0.7f),
-                    radius = rBase + 8.dp.toPx() + pulse * 0.55f,
-                    style = Stroke(width = 1.dp.toPx())
-                )
+                val rBase = 68.dp.toPx()
+
+                if (isListening) {
+                    // Two staggered expanding sound ripples
+                    for (offset in listOf(0f, 0.5f)) {
+                        val t = (ripple + offset) % 1f
+                        val r = rBase + t * (48.dp.toPx() + 18.dp.toPx() * smoothAmp)
+                        val alpha = (1f - t) * (0.28f + 0.35f * smoothAmp)
+                        drawCircle(
+                            color = PenutColors.Accent.copy(alpha = alpha),
+                            radius = r,
+                            style = Stroke(width = (1.5f - t * 0.7f).dp.toPx())
+                        )
+                    }
+                    // Soft radial voice glow
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                PenutColors.Accent.copy(alpha = 0.16f + 0.2f * smoothAmp),
+                                Color.Transparent
+                            ),
+                            radius = rBase + 34.dp.toPx()
+                        ),
+                        radius = rBase + 34.dp.toPx()
+                    )
+                } else {
+                    drawCircle(
+                        color = PenutColors.Hairline.copy(alpha = 0.42f),
+                        radius = rBase + 22.dp.toPx(),
+                        style = Stroke(width = 1.dp.toPx())
+                    )
+                    drawCircle(
+                        color = PenutColors.Hairline.copy(alpha = 0.65f),
+                        radius = rBase + 10.dp.toPx(),
+                        style = Stroke(width = 1.dp.toPx())
+                    )
+                }
+
+                // Rotating gradient shimmer ring around the orb when listening or processing
+                if (isListening || isBusy) {
+                    rotate(spinDeg) {
+                        drawCircle(
+                            brush = Brush.sweepGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    PenutColors.Accent.copy(alpha = 0.85f),
+                                    PenutColors.InkPrimary.copy(alpha = 0.35f),
+                                    Color.Transparent
+                                )
+                            ),
+                            radius = rBase * orbScale + 3.dp.toPx(),
+                            style = Stroke(width = 1.8.dp.toPx())
+                        )
+                    }
+                }
             }
 
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(132.dp)
+                    .size(134.dp)
+                    .scale(orbScale)
                     .clip(CircleShape)
-                    .background(
-                        when {
-                            isListening -> PenutColors.AccentMuted
-                            else -> PenutColors.Surface
-                        }
-                    )
+                    .background(orbBg)
                     .border(
                         width = if (isListening) 1.5.dp else 1.dp,
                         color = when {
-                            isListening -> PenutColors.Accent
+                            isListening -> PenutColors.Accent.copy(alpha = 0.75f)
                             dictation.phase == DictationPhase.ERROR -> PenutColors.Danger
                             else -> PenutColors.Hairline
                         },
@@ -177,40 +267,55 @@ fun FlowScreen(
                         if (hasModel) onToggleDictation() else onOpenLanguages()
                     }
             ) {
-                if (isBusy) {
-                    CircularProgressIndicator(
-                        color = PenutColors.Accent,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(34.dp)
-                    )
-                } else {
-                    ReactiveWaveBars(
-                        amplitude = if (isListening) dictation.amplitude else 0f,
-                        phase = phase,
-                        active = isListening,
-                        modifier = Modifier.size(width = 62.dp, height = 42.dp),
-                        color = PenutColors.Accent
-                    )
+                AnimatedContent(
+                    targetState = isBusy,
+                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                    label = "orbContent"
+                ) { busy ->
+                    if (busy) {
+                        CircularProgressIndicator(
+                            color = PenutColors.Accent,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    } else {
+                        ReactiveWaveBars(
+                            amplitude = smoothAmp,
+                            phase = phase,
+                            active = isListening,
+                            modifier = Modifier.size(width = 76.dp, height = 46.dp),
+                            color = PenutColors.Accent
+                        )
+                    }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         val statusChip = when {
             !hasModel -> "No language installed"
             dictation.statusLabel.isNotBlank() -> dictation.statusLabel
             else -> "Tap to test"
         }
-        Text(
-            text = statusChip,
-            style = MaterialTheme.typography.labelMedium,
-            color = when {
-                dictation.phase == DictationPhase.ERROR -> PenutColors.Danger
-                isListening || dictation.phase == DictationPhase.DONE -> PenutColors.Accent
-                else -> PenutColors.InkSecondary
-            }
-        )
+        AnimatedContent(
+            targetState = statusChip,
+            transitionSpec = {
+                (fadeIn(tween(180)) + slideInVertically { it / 2 }) togetherWith
+                    (fadeOut(tween(140)) + slideOutVertically { -it / 2 })
+            },
+            label = "statusLabel"
+        ) { label ->
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = when {
+                    dictation.phase == DictationPhase.ERROR -> PenutColors.Danger
+                    isListening || dictation.phase == DictationPhase.DONE -> PenutColors.Accent
+                    else -> PenutColors.InkSecondary
+                }
+            )
+        }
 
         Spacer(modifier = Modifier.weight(1f))
 
@@ -221,11 +326,7 @@ fun FlowScreen(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
                 .background(PenutColors.Surface)
-                .border(
-                    1.dp,
-                    if (overlayRunning) PenutColors.AccentBorder else PenutColors.Hairline,
-                    RoundedCornerShape(16.dp)
-                )
+                .border(1.dp, overlayBorder, RoundedCornerShape(16.dp))
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Box(
@@ -246,7 +347,7 @@ fun FlowScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text(text = "Floating overlay", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = if (overlayRunning) "Active over apps" else "Paused",
+                    text = if (overlayRunning) "Active on keyboard" else "Paused",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -265,51 +366,8 @@ fun FlowScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Bottom context card: missing model prompt OR live/latest transcript
-        if (!hasModel) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(PenutColors.Surface)
-                    .border(1.dp, PenutColors.Hairline, RoundedCornerShape(16.dp))
-                    .clickable(onClick = onOpenLanguages)
-                    .padding(horizontal = 14.dp, vertical = 14.dp)
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(PenutColors.AccentMuted)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = "Download",
-                        tint = PenutColors.Accent,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.size(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "Download a language", style = MaterialTheme.typography.titleMedium)
-                    Text(text = "30 to 38 MB offline packs", style = MaterialTheme.typography.bodySmall)
-                }
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                    contentDescription = null,
-                    tint = PenutColors.InkSecondary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-        } else {
-            val shownText = if (isListening && dictation.liveText.isNotBlank()) {
-                dictation.liveText
-            } else {
-                dictation.finalText
-            }
-            if (shownText.isNotBlank()) {
+        Box(modifier = Modifier.fillMaxWidth().animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))) {
+            if (!hasModel) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -317,33 +375,88 @@ fun FlowScreen(
                         .clip(RoundedCornerShape(16.dp))
                         .background(PenutColors.Surface)
                         .border(1.dp, PenutColors.Hairline, RoundedCornerShape(16.dp))
-                        .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp)
+                        .clickable(onClick = onOpenLanguages)
+                        .padding(horizontal = 14.dp, vertical = 14.dp)
                 ) {
-                    Text(
-                        text = shownText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (isListening) PenutColors.InkSecondary else PenutColors.InkPrimary,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (!isListening) {
-                        IconButton(onClick = {
-                            onCopyText(shownText)
-                            copiedFlash = true
-                        }) {
-                            Icon(
-                                imageVector = if (copiedFlash) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                contentDescription = "Copy",
-                                tint = if (copiedFlash) PenutColors.Accent else PenutColors.InkSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(PenutColors.AccentMuted)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = "Download",
+                            tint = PenutColors.Accent,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
+                    Spacer(modifier = Modifier.size(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "Download a language", style = MaterialTheme.typography.titleMedium)
+                        Text(text = "30 to 38 MB offline packs", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        tint = PenutColors.InkSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             } else {
-                Spacer(modifier = Modifier.height(62.dp))
+                val shownText = if (isListening && dictation.liveText.isNotBlank()) {
+                    dictation.liveText
+                } else {
+                    dictation.finalText
+                }
+                if (shownText.isNotBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(PenutColors.Surface)
+                            .border(
+                                1.dp,
+                                if (isListening) PenutColors.AccentBorder else PenutColors.Hairline,
+                                RoundedCornerShape(16.dp)
+                            )
+                            .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp)
+                    ) {
+                        Text(
+                            text = shownText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (isListening) PenutColors.InkSecondary else PenutColors.InkPrimary,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!isListening) {
+                            IconButton(onClick = {
+                                onCopyText(shownText)
+                                copiedFlash = true
+                            }) {
+                                AnimatedContent(
+                                    targetState = copiedFlash,
+                                    transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(120)) },
+                                    label = "copyIcon"
+                                ) { copied ->
+                                    Icon(
+                                        imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                        contentDescription = "Copy",
+                                        tint = if (copied) PenutColors.Accent else PenutColors.InkSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Spacer(modifier = Modifier.height(62.dp))
+                }
             }
         }
     }
 }
+

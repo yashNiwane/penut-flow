@@ -175,12 +175,14 @@ fun LanguagesScreen(
                     )
                 }
                 items(installedPacks, key = { "inst_${it.id}" }) { pack ->
-                    InstalledPackCard(
-                        pack = pack,
-                        activeLangCode = if (activePackId == pack.id) activeLangCode else null,
-                        onSelectLanguage = { code -> onSelectLanguage(pack.id, code) },
-                        onDeleteClick = { pendingDelete = pack }
-                    )
+                    Box(modifier = Modifier.animateItem()) {
+                        InstalledPackCard(
+                            pack = pack,
+                            activeLangCode = if (activePackId == pack.id) activeLangCode else null,
+                            onSelectLanguage = { code -> onSelectLanguage(pack.id, code) },
+                            onDeleteClick = { pendingDelete = pack }
+                        )
+                    }
                 }
             }
 
@@ -193,13 +195,15 @@ fun LanguagesScreen(
                     )
                 }
                 items(availablePacks, key = { "avail_${it.id}" }) { pack ->
-                    AvailablePackCard(
-                        pack = pack,
-                        downloadState = downloads[pack.id],
-                        error = errors[pack.id],
-                        onDownload = { onDownload(pack) },
-                        onCancel = { onCancel(pack.id) }
-                    )
+                    Box(modifier = Modifier.animateItem()) {
+                        AvailablePackCard(
+                            pack = pack,
+                            downloadState = downloads[pack.id],
+                            error = errors[pack.id],
+                            onDownload = { onDownload(pack) },
+                            onCancel = { onCancel(pack.id) }
+                        )
+                    }
                 }
             }
         }

@@ -11,6 +11,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -112,6 +123,7 @@ private fun PenutFlowRoot(
     val useParagraphs by app.prefs.useParagraphs.collectAsState()
     val haptics by app.prefs.hapticsEnabled.collectAsState()
     val insertMode by app.prefs.insertMode.collectAsState()
+    val overlayMode by app.prefs.overlayMode.collectAsState()
     val history by app.prefs.history.collectAsState()
 
     val installedIds by app.modelManager.installedPackIds.collectAsState()
@@ -181,146 +193,175 @@ private fun PenutFlowRoot(
         }
     }
 
-    if (!onboardingDone) {
-        PermissionsScreen(
-            status = permissions,
-            onRequestMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-            onRequestOverlay = { openOverlaySettings() },
-            onRequestBackground = { openBatterySettings() },
-            onRequestNotifications = requestNotifications,
-            onRequestAccessibility = { openAccessibilitySettings() },
-            onContinue = {
-                app.prefs.setOnboardingDone(true)
-                if (installedIds.isEmpty()) {
-                    currentTab = AppTab.LANGUAGES
+    AnimatedContent(
+        targetState = onboardingDone,
+        transitionSpec = { fadeIn(tween(280)) togetherWith fadeOut(tween(180)) },
+        label = "rootSwitch"
+    ) { done ->
+        if (!done) {
+            PermissionsScreen(
+                status = permissions,
+                onRequestMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                onRequestOverlay = { openOverlaySettings() },
+                onRequestBackground = { openBatterySettings() },
+                onRequestNotifications = requestNotifications,
+                onRequestAccessibility = { openAccessibilitySettings() },
+                onContinue = {
+                    app.prefs.setOnboardingDone(true)
+                    if (installedIds.isEmpty()) {
+                        currentTab = AppTab.LANGUAGES
+                    }
                 }
-            }
-        )
-        return
-    }
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(PenutColors.Background)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    AnimatedContent(
+                        targetState = currentTab,
+                        transitionSpec = {
+                            (fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 28 }) togetherWith
+                                fadeOut(tween(150))
+                        },
+                        label = "tabSwitch"
+                    ) { tab ->
+                        when (tab) {
+                            AppTab.FLOW -> FlowScreen(
+                                activeLanguage = activeLanguage,
+                                overlayRunning = overlayRunning,
+                                dictation = dictationState,
+                                onToggleDictation = {
+                                    if (!permissions.microphone) {
+                                        micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    } else {
+                                        app.dictation.toggleDictation(fromOverlay = false)
+                                    }
+                                },
+                                onToggleOverlay = { enable ->
+                                    if (enable) {
+                                        val latest = PermissionHelper.checkAll(context)
+                                        permissions = latest
+                                        when {
+                                            !latest.microphone -> micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            !latest.overlay -> openOverlaySettings()
+                                            else -> {
+                                                app.prefs.setOverlayDesired(true)
+                                                OverlayService.start(context)
+                                            }
+                                        }
+                                    } else {
+                                        app.prefs.setOverlayDesired(false)
+                                        OverlayService.stop(context)
+                                    }
+                                },
+                                onOpenLanguages = { currentTab = AppTab.LANGUAGES },
+                                onCopyText = { app.dictation.copyToClipboard(it) }
+                            )
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(PenutColors.Background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        Box(modifier = Modifier.weight(1f)) {
-            when (currentTab) {
-                AppTab.FLOW -> FlowScreen(
-                    activeLanguage = activeLanguage,
-                    overlayRunning = overlayRunning,
-                    dictation = dictationState,
-                    onToggleDictation = {
-                        if (!permissions.microphone) {
-                            micLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        } else {
-                            app.dictation.toggleDictation(fromOverlay = false)
-                        }
-                    },
-                    onToggleOverlay = { enable ->
-                        if (enable) {
-                            val latest = PermissionHelper.checkAll(context)
-                            permissions = latest
-                            when {
-                                !latest.microphone -> micLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                !latest.overlay -> openOverlaySettings()
-                                else -> {
-                                    app.prefs.setOverlayDesired(true)
-                                    OverlayService.start(context)
+                            AppTab.LANGUAGES -> LanguagesScreen(
+                                installedIds = installedIds,
+                                downloads = downloads,
+                                errors = errors,
+                                activePackId = activePackId,
+                                activeLangCode = activeLangCode,
+                                onDownload = { app.modelManager.downloadPack(it) },
+                                onCancel = { app.modelManager.cancelDownload(it) },
+                                onDelete = { packId ->
+                                    if (activePackId == packId) {
+                                        app.dictation.unloadModel()
+                                    }
+                                    app.modelManager.deletePack(packId)
+                                },
+                                onSelectLanguage = { packId, langCode ->
+                                    app.prefs.setActiveLanguage(packId, langCode)
+                                    if (overlayRunning) {
+                                        app.dictation.preloadActiveModel()
+                                    }
                                 }
-                            }
-                        } else {
-                            app.prefs.setOverlayDesired(false)
-                            OverlayService.stop(context)
-                        }
-                    },
-                    onOpenLanguages = { currentTab = AppTab.LANGUAGES },
-                    onCopyText = { app.dictation.copyToClipboard(it) }
-                )
+                            )
 
-                AppTab.LANGUAGES -> LanguagesScreen(
-                    installedIds = installedIds,
-                    downloads = downloads,
-                    errors = errors,
-                    activePackId = activePackId,
-                    activeLangCode = activeLangCode,
-                    onDownload = { app.modelManager.downloadPack(it) },
-                    onCancel = { app.modelManager.cancelDownload(it) },
-                    onDelete = { packId ->
-                        if (activePackId == packId) {
-                            app.dictation.unloadModel()
-                        }
-                        app.modelManager.deletePack(packId)
-                    },
-                    onSelectLanguage = { packId, langCode ->
-                        app.prefs.setActiveLanguage(packId, langCode)
-                        if (overlayRunning) {
-                            app.dictation.preloadActiveModel()
+                            AppTab.SETTINGS -> SettingsScreen(
+                                permissions = permissions,
+                                beamWidth = beamWidth,
+                                useParagraphs = useParagraphs,
+                                hapticsEnabled = haptics,
+                                insertMode = insertMode,
+                                overlayMode = overlayMode,
+                                history = history,
+                                onRequestMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                                onRequestOverlay = { openOverlaySettings() },
+                                onRequestBackground = { openBatterySettings() },
+                                onRequestNotifications = requestNotifications,
+                                onRequestAccessibility = { openAccessibilitySettings() },
+                                onSetBeamWidth = { app.prefs.setBeamWidth(it) },
+                                onSetUseParagraphs = { app.prefs.setUseParagraphs(it) },
+                                onSetHaptics = { app.prefs.setHapticsEnabled(it) },
+                                onSetInsertMode = { app.prefs.setInsertMode(it) },
+                                onSetOverlayMode = { app.prefs.setOverlayMode(it) },
+                                onCopyHistory = { app.dictation.copyToClipboard(it) },
+                                onDeleteHistory = { app.prefs.deleteHistoryItem(it) },
+                                onClearHistory = { app.prefs.clearHistory() }
+                            )
                         }
                     }
-                )
+                }
 
-                AppTab.SETTINGS -> SettingsScreen(
-                    permissions = permissions,
-                    beamWidth = beamWidth,
-                    useParagraphs = useParagraphs,
-                    hapticsEnabled = haptics,
-                    insertMode = insertMode,
-                    history = history,
-                    onRequestMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                    onRequestOverlay = { openOverlaySettings() },
-                    onRequestBackground = { openBatterySettings() },
-                    onRequestNotifications = requestNotifications,
-                    onRequestAccessibility = { openAccessibilitySettings() },
-                    onSetBeamWidth = { app.prefs.setBeamWidth(it) },
-                    onSetUseParagraphs = { app.prefs.setUseParagraphs(it) },
-                    onSetHaptics = { app.prefs.setHapticsEnabled(it) },
-                    onSetInsertMode = { app.prefs.setInsertMode(it) },
-                    onCopyHistory = { app.dictation.copyToClipboard(it) },
-                    onDeleteHistory = { app.prefs.deleteHistoryItem(it) },
-                    onClearHistory = { app.prefs.clearHistory() }
-                )
-            }
-        }
-
-        // Minimal bottom navigation dock
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 10.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(PenutColors.Surface)
-                .border(1.dp, PenutColors.Hairline, RoundedCornerShape(18.dp))
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AppTab.entries.forEach { tab ->
-                val selected = tab == currentTab
+                // Minimal animated bottom navigation dock
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) PenutColors.AccentMuted else PenutColors.Surface)
-                        .clickable { currentTab = tab }
-                        .padding(horizontal = 16.dp, vertical = 9.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(PenutColors.Surface)
+                        .border(1.dp, PenutColors.Hairline, RoundedCornerShape(18.dp))
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = tab.icon,
-                        contentDescription = tab.label,
-                        tint = if (selected) PenutColors.Accent else PenutColors.InkSecondary,
-                        modifier = Modifier.size(19.dp)
-                    )
-                    if (selected) {
-                        Spacer(modifier = Modifier.size(7.dp))
-                        Text(
-                            text = tab.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = PenutColors.Accent
+                    AppTab.entries.forEach { tab ->
+                        val selected = tab == currentTab
+                        val bg by animateColorAsState(
+                            targetValue = if (selected) PenutColors.AccentMuted else PenutColors.Surface,
+                            animationSpec = tween(200),
+                            label = "navBg"
                         )
+                        val tint by animateColorAsState(
+                            targetValue = if (selected) PenutColors.Accent else PenutColors.InkSecondary,
+                            animationSpec = tween(200),
+                            label = "navTint"
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier
+                                .animateContentSize(spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium))
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(bg)
+                                .clickable { currentTab = tab }
+                                .padding(horizontal = 16.dp, vertical = 9.dp)
+                        ) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.label,
+                                tint = tint,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            AnimatedVisibility(visible = selected) {
+                                Row {
+                                    Spacer(modifier = Modifier.size(7.dp))
+                                    Text(
+                                        text = tab.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = PenutColors.Accent
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
