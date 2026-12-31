@@ -60,10 +60,16 @@ jobs:
         id: keystore
         env:
           KEYSTORE_B64: ${{ secrets.PENUT_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.PENUT_KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.PENUT_KEY_ALIAS }}
+          SECRET_KEY_PASSWORD: ${{ secrets.PENUT_KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "PENUT_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "PENUT_KEYSTORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "PENUT_KEY_ALIAS=$SECRET_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "PENUT_KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
             echo "using_release_key=true" >> "$GITHUB_OUTPUT"
           else
             keytool -genkeypair -v \
@@ -111,10 +117,6 @@ jobs:
           ./scripts/build-native.sh
 
       - name: Build release APKs
-        env:
-          PENUT_KEYSTORE_PASSWORD: ${{ secrets.PENUT_KEYSTORE_PASSWORD }}
-          PENUT_KEY_ALIAS: ${{ secrets.PENUT_KEY_ALIAS }}
-          PENUT_KEY_PASSWORD: ${{ secrets.PENUT_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease \
