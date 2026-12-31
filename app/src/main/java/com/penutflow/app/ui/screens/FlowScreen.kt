@@ -3,13 +3,7 @@ package com.penutflow.app.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -17,7 +11,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,7 +24,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -39,7 +31,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,18 +46,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.penutflow.app.data.LanguageInfo
 import com.penutflow.app.engine.DictationPhase
 import com.penutflow.app.engine.DictationUiState
 import com.penutflow.app.ui.components.PenutWaveMark
-import com.penutflow.app.ui.components.ReactiveWaveBars
+import com.penutflow.app.ui.components.SiriWaveOrb
 import com.penutflow.app.ui.theme.PenutColors
 import kotlinx.coroutines.delay
 
@@ -83,44 +69,6 @@ fun FlowScreen(
     val isListening = dictation.phase == DictationPhase.LISTENING
     val isBusy = dictation.phase == DictationPhase.LOADING || dictation.phase == DictationPhase.PROCESSING
     val hasModel = activeLanguage != null
-
-    val infinite = rememberInfiniteTransition(label = "orb_anim")
-    val phase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 6.283f,
-        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
-        label = "phase"
-    )
-    val spinDeg by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(2800, easing = LinearEasing), RepeatMode.Restart),
-        label = "spin"
-    )
-    val ripple by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Restart),
-        label = "ripple"
-    )
-
-    val smoothAmp by animateFloatAsState(
-        targetValue = if (isListening) dictation.amplitude else 0f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
-        label = "amp"
-    )
-
-    val orbScale by animateFloatAsState(
-        targetValue = if (isListening) 1.06f + smoothAmp * 0.08f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessLow),
-        label = "orbScale"
-    )
-
-    val orbBg by animateColorAsState(
-        targetValue = if (isListening) PenutColors.AccentMuted else PenutColors.Surface,
-        animationSpec = tween(260),
-        label = "orbBg"
-    )
 
     val overlayBorder by animateColorAsState(
         targetValue = if (overlayRunning) PenutColors.AccentBorder else PenutColors.Hairline,
@@ -184,112 +132,17 @@ fun FlowScreen(
 
         Spacer(modifier = Modifier.weight(1f))
 
-        // Central animated voice orb with concentric breathing ripples + sweep ring
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.size(236.dp)
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val rBase = 68.dp.toPx()
-
-                if (isListening) {
-                    // Two staggered expanding sound ripples
-                    for (offset in listOf(0f, 0.5f)) {
-                        val t = (ripple + offset) % 1f
-                        val r = rBase + t * (48.dp.toPx() + 18.dp.toPx() * smoothAmp)
-                        val alpha = (1f - t) * (0.28f + 0.35f * smoothAmp)
-                        drawCircle(
-                            color = PenutColors.Accent.copy(alpha = alpha),
-                            radius = r,
-                            style = Stroke(width = (1.5f - t * 0.7f).dp.toPx())
-                        )
-                    }
-                    // Soft radial voice glow
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                PenutColors.Accent.copy(alpha = 0.16f + 0.2f * smoothAmp),
-                                Color.Transparent
-                            ),
-                            radius = rBase + 34.dp.toPx()
-                        ),
-                        radius = rBase + 34.dp.toPx()
-                    )
-                } else {
-                    drawCircle(
-                        color = PenutColors.Hairline.copy(alpha = 0.42f),
-                        radius = rBase + 22.dp.toPx(),
-                        style = Stroke(width = 1.dp.toPx())
-                    )
-                    drawCircle(
-                        color = PenutColors.Hairline.copy(alpha = 0.65f),
-                        radius = rBase + 10.dp.toPx(),
-                        style = Stroke(width = 1.dp.toPx())
-                    )
-                }
-
-                // Rotating gradient shimmer ring around the orb when listening or processing
-                if (isListening || isBusy) {
-                    rotate(spinDeg) {
-                        drawCircle(
-                            brush = Brush.sweepGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    PenutColors.Accent.copy(alpha = 0.85f),
-                                    PenutColors.InkPrimary.copy(alpha = 0.35f),
-                                    Color.Transparent
-                                )
-                            ),
-                            radius = rBase * orbScale + 3.dp.toPx(),
-                            style = Stroke(width = 1.8.dp.toPx())
-                        )
-                    }
-                }
+        // Central Siri-inspired animated voice orb
+        SiriWaveOrb(
+            amplitude = dictation.amplitude,
+            isListening = isListening,
+            isBusy = isBusy,
+            isError = dictation.phase == DictationPhase.ERROR,
+            hasModel = hasModel,
+            onClick = {
+                if (hasModel) onToggleDictation() else onOpenLanguages()
             }
-
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(134.dp)
-                    .scale(orbScale)
-                    .clip(CircleShape)
-                    .background(orbBg)
-                    .border(
-                        width = if (isListening) 1.5.dp else 1.dp,
-                        color = when {
-                            isListening -> PenutColors.Accent.copy(alpha = 0.75f)
-                            dictation.phase == DictationPhase.ERROR -> PenutColors.Danger
-                            else -> PenutColors.Hairline
-                        },
-                        shape = CircleShape
-                    )
-                    .clickable {
-                        if (hasModel) onToggleDictation() else onOpenLanguages()
-                    }
-            ) {
-                AnimatedContent(
-                    targetState = isBusy,
-                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-                    label = "orbContent"
-                ) { busy ->
-                    if (busy) {
-                        CircularProgressIndicator(
-                            color = PenutColors.Accent,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(34.dp)
-                        )
-                    } else {
-                        ReactiveWaveBars(
-                            amplitude = smoothAmp,
-                            phase = phase,
-                            active = isListening,
-                            modifier = Modifier.size(width = 76.dp, height = 46.dp),
-                            color = PenutColors.Accent
-                        )
-                    }
-                }
-            }
-        }
+        )
 
         Spacer(modifier = Modifier.height(8.dp))
 

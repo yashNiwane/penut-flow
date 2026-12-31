@@ -23,6 +23,7 @@ import com.penutflow.app.R
 import com.penutflow.app.data.OverlayMode
 import com.penutflow.app.engine.DictationPhase
 import com.penutflow.app.overlay.OverlayPillView
+import com.penutflow.app.overlay.PillAnchorMode
 import com.penutflow.app.overlay.PillVisualState
 import com.penutflow.app.util.PermissionHelper
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +45,9 @@ class OverlayService : Service() {
 
     private var isDragging = false
     private var isOverlayShown = false
+    private var lastHasCustomPos = false
+    private var lastKeyboardDocked = false
+    private var lastKeyboardTopPx = 0
     private var dragStartX = 0
     private var dragStartY = 0
     private var dragOriginRawX = 0f
@@ -84,9 +88,7 @@ class OverlayService : Service() {
                     visual = visual,
                     phase = dictState.phase,
                     status = dictState.statusLabel,
-                    liveText = dictState.liveText,
-                    amplitude = dictState.amplitude,
-                    isLiveTyping = dictState.isLiveTyping
+                    amplitude = dictState.amplitude
                 )
             }
 
@@ -118,12 +120,13 @@ class OverlayService : Service() {
                 )
             }.collect { ds ->
                 val v = pillView ?: return@collect
+                lastHasCustomPos = ds.hasCustomPos
+                lastKeyboardDocked = ds.keyboardDocked
+                lastKeyboardTopPx = ds.keyboardTopPx
                 v.updateState(
                     ds.packet.visual,
                     ds.packet.status,
-                    ds.packet.liveText,
-                    ds.packet.amplitude,
-                    ds.packet.isLiveTyping
+                    ds.packet.amplitude
                 )
                 positionForState(ds.hasCustomPos, ds.keyboardDocked, ds.keyboardTopPx, app)
                 updateVisibility(ds.shouldShow)
@@ -159,8 +162,8 @@ class OverlayService : Service() {
     private fun attachOverlayView(app: PenutFlowApp) {
         val dm = resources.displayMetrics
         val margin = (8f * dm.density).toInt()
-        val estWidth = (68f * dm.density).toInt()
-        val estHeight = (66f * dm.density).toInt()
+        val estWidth = (62f * dm.density).toInt()
+        val estHeight = (54f * dm.density).toInt()
 
         val initialX = if (app.prefs.hasCustomOverlayPosition()) {
             (app.prefs.getOverlayCenterX(dm.widthPixels - estWidth / 2 - margin) - estWidth / 2)
@@ -176,8 +179,8 @@ class OverlayService : Service() {
         }
 
         layoutParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            estWidth,
+            estHeight,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
@@ -212,8 +215,8 @@ class OverlayService : Service() {
                     dragOriginRawX = rawX
                     dragOriginRawY = rawY
                 }
-                val viewW = pillView?.width?.takeIf { it > 0 } ?: estWidth
-                val viewH = pillView?.height?.takeIf { it > 0 } ?: estHeight
+                val viewW = layoutParams.width.takeIf { it > 0 } ?: pillView?.width?.takeIf { it > 0 } ?: estWidth
+                val viewH = layoutParams.height.takeIf { it > 0 } ?: pillView?.height?.takeIf { it > 0 } ?: estHeight
                 layoutParams.x = (dragStartX + (rawX - dragOriginRawX).toInt())
                     .coerceIn(0, (dm.widthPixels - viewW).coerceAtLeast(0))
                 layoutParams.y = (dragStartY + (rawY - dragOriginRawY).toInt())
@@ -222,21 +225,33 @@ class OverlayService : Service() {
             },
             onDragEnd = { _, _ ->
                 isDragging = false
-                // Persist the exact spot where the user dropped the pill (center X + bottom Y anchor)
+                // Persist the visual center X and constant bottom Y anchor of the pill
                 val v = pillView ?: return@OverlayPillView
-                val viewW = if (v.width > 0) v.width else v.expectedWidthPx()
-                val viewH = if (v.height > 0) v.height else v.expectedHeightPx()
+                val viewW = v.expectedWidthPx()
+                val viewH = v.expectedHeightPx()
                 val clampedX = layoutParams.x.coerceIn(0, (dm.widthPixels - viewW).coerceAtLeast(0))
                 val clampedY = layoutParams.y.coerceIn(margin * 2, (dm.heightPixels - viewH - margin * 2).coerceAtLeast(margin * 2))
                 layoutParams.x = clampedX
                 layoutParams.y = clampedY
+                layoutParams.width = viewW
+                layoutParams.height = viewH
                 safeUpdateLayout()
                 app.prefs.saveCustomOverlayAnchor(
-                    centerX = clampedX + viewW / 2,
+                    centerX = clampedX + v.pillCenterLocalX().toInt(),
                     bottomY = clampedY + viewH
                 )
+            },
+            onPreferredSizeChanged = {
+                positionForState(lastHasCustomPos, lastKeyboardDocked, lastKeyboardTopPx, app)
             }
         )
+
+        if (app.prefs.hasCustomOverlayPosition()) {
+            val anchorCx = app.prefs.getOverlayCenterX(dm.widthPixels - estWidth / 2 - margin)
+            view.setAnchorMode(PillAnchorMode.CENTER, (anchorCx - initialX).toFloat())
+        } else {
+            view.setAnchorMode(PillAnchorMode.RIGHT)
+        }
 
         val startHidden = app.prefs.overlayMode.value == OverlayMode.KEYBOARD &&
             PenutAccessibilityService.isRunning &&
@@ -245,9 +260,9 @@ class OverlayService : Service() {
         if (startHidden) {
             view.visibility = View.GONE
             view.alpha = 0f
-            view.scaleX = 0.72f
-            view.scaleY = 0.72f
-            view.translationY = 12f * dm.density
+            view.scaleX = 0.64f
+            view.scaleY = 0.64f
+            view.translationY = 14f * dm.density
             isOverlayShown = false
         } else {
             isOverlayShown = true
@@ -262,30 +277,30 @@ class OverlayService : Service() {
         if (shouldShow == isOverlayShown) return
         isOverlayShown = shouldShow
         v.animate().cancel()
-        val risePx = 12f * resources.displayMetrics.density
+        val risePx = 14f * resources.displayMetrics.density
 
         if (shouldShow) {
             v.visibility = View.VISIBLE
             v.alpha = 0f
-            v.scaleX = 0.74f
-            v.scaleY = 0.74f
+            v.scaleX = 0.64f
+            v.scaleY = 0.64f
             v.translationY = risePx
             v.animate()
                 .alpha(1f)
                 .scaleX(1f)
                 .scaleY(1f)
                 .translationY(0f)
-                .setDuration(165L)
-                .setInterpolator(OvershootInterpolator(1.15f))
+                .setDuration(210L)
+                .setInterpolator(OvershootInterpolator(1.05f))
                 .start()
         } else {
             v.animate()
                 .alpha(0f)
-                .scaleX(0.74f)
-                .scaleY(0.74f)
-                .translationY(risePx * 0.6f)
-                .setDuration(140L)
-                .setInterpolator(DecelerateInterpolator())
+                .scaleX(0.68f)
+                .scaleY(0.68f)
+                .translationY(risePx * 0.55f)
+                .setDuration(150L)
+                .setInterpolator(DecelerateInterpolator(1.4f))
                 .withEndAction {
                     if (!isOverlayShown) {
                         v.visibility = View.GONE
@@ -311,27 +326,32 @@ class OverlayService : Service() {
         val nextX: Int
         val nextY: Int
         if (hasCustomPos) {
-            // Stay right at the user's chosen anchor (centered horizontally, anchored at bottom so
-            // the live speech layer grows upward without pushing the pill out of place)
+            // Stay locked to the user's chosen anchor; capsule unfurls symmetrically around it
             val anchorCx = app.prefs.getOverlayCenterX(dm.widthPixels - targetW / 2 - margin)
             val anchorBottom = app.prefs.getOverlayBottomY((dm.heightPixels * 0.5f).toInt())
             nextX = (anchorCx - targetW / 2).coerceIn(0, (dm.widthPixels - targetW).coerceAtLeast(0))
             nextY = (anchorBottom - targetH).coerceIn(margin * 2, (dm.heightPixels - targetH - margin * 2).coerceAtLeast(margin * 2))
+            v.setAnchorMode(PillAnchorMode.CENTER, (anchorCx - nextX).toFloat())
         } else {
-            // Default position before the user moves it: right side just above the keyboard
-            nextX = (dm.widthPixels - targetW - margin).coerceAtLeast(margin)
+            // Default position: right side above keyboard; capsule unfurls smoothly leftward
+            nextX = (dm.widthPixels - targetW - margin).coerceIn(0, (dm.widthPixels - targetW).coerceAtLeast(0))
             nextY = if (keyboardDocked && keyboardTopPx > targetH + margin * 2) {
-                (keyboardTopPx - targetH - (4f * dm.density).toInt())
+                (keyboardTopPx - targetH + (4f * dm.density).toInt())
                     .coerceIn(margin * 2, (dm.heightPixels - targetH - margin * 2).coerceAtLeast(margin * 2))
             } else {
                 (dm.heightPixels * 0.45f).toInt()
                     .coerceIn(margin * 2, (dm.heightPixels - targetH - margin * 2).coerceAtLeast(margin * 2))
             }
+            v.setAnchorMode(PillAnchorMode.RIGHT)
         }
 
-        if (layoutParams.x != nextX || layoutParams.y != nextY) {
+        if (layoutParams.x != nextX || layoutParams.y != nextY ||
+            layoutParams.width != targetW || layoutParams.height != targetH
+        ) {
             layoutParams.x = nextX
             layoutParams.y = nextY
+            layoutParams.width = targetW
+            layoutParams.height = targetH
             safeUpdateLayout()
         }
     }
@@ -412,9 +432,7 @@ class OverlayService : Service() {
         val visual: PillVisualState,
         val phase: DictationPhase,
         val status: String,
-        val liveText: String,
-        val amplitude: Float,
-        val isLiveTyping: Boolean
+        val amplitude: Float
     )
 
     private data class DisplayState(
