@@ -1,6 +1,7 @@
 package com.penutflow.app.service
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -53,6 +54,9 @@ class PenutAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        serviceInfo = serviceInfo?.apply {
+            flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+        }
         instance = this
         _serviceRunning.value = true
         updateImeStateImmediate()
@@ -325,40 +329,111 @@ class PenutAccessibilityService : AccessibilityService() {
     /**
      * Reads genuine user-entered text and strips placeholder hints even on apps
      * (like WhatsApp on One UI) that report hint text in node.text without always
-     * setting isShowingHintText = true.
+     * setting isShowingHintText = true, or report the cursor at the end of the hint.
      */
     private fun readNodeText(node: AccessibilityNodeInfo): String {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && node.isShowingHintText) {
             return ""
         }
         val raw = node.text?.toString().orEmpty()
-        if (raw.isEmpty()) return ""
+        val rawClean = normalizeText(raw)
+        if (rawClean.isEmpty()) return ""
 
         val selStart = node.textSelectionStart
         val selEnd = node.textSelectionEnd
-        val emptyCursor = selStart <= 0 && selEnd <= 0
+        val noCursor = selStart <= 0 && selEnd <= 0
+        val cursorAtEnd = (selStart == raw.length && selEnd == raw.length) ||
+            (selStart == rawClean.length && selEnd == rawClean.length)
+        val allSelected = selStart == 0 && (selEnd == raw.length || selEnd == rawClean.length)
+        val hintSelection = noCursor || cursorAtEnd || allSelected
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val hint = node.hintText?.toString()
-            if (!hint.isNullOrEmpty() && raw == hint && (emptyCursor || (selStart == 0 && selEnd == raw.length))) {
+        val resId = node.viewIdResourceName.orEmpty()
+        val pkg = node.packageName?.toString().orEmpty()
+        val isWhatsApp = pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b" || resId.contains(":id/entry")
+        val composerState = if (isWhatsApp) detectWhatsAppComposerState(node, pkg) else ComposerState.UNKNOWN
+
+        // Strongest WhatsApp signal: voice-note mic button visible and send button hidden
+        // means the composer is genuinely empty (showing its placeholder text).
+        if (resId.contains(":id/entry") && composerState == ComposerState.EMPTY_PLACEHOLDER) {
+            return ""
+        }
+
+        val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) normalizeText(node.hintText) else ""
+        if (hint.isNotEmpty() && rawClean.equals(hint, ignoreCase = true)) {
+            if (composerState == ComposerState.EMPTY_PLACEHOLDER ||
+                (composerState != ComposerState.HAS_TEXT && (hintSelection || selStart == selEnd))
+            ) {
                 return ""
             }
         }
 
-        val desc = node.contentDescription?.toString()
-        if (!desc.isNullOrEmpty() && raw == desc && emptyCursor) {
-            return ""
+        val desc = normalizeText(node.contentDescription)
+        if (desc.isNotEmpty() && rawClean.equals(desc, ignoreCase = true)) {
+            if (composerState == ComposerState.EMPTY_PLACEHOLDER ||
+                (composerState != ComposerState.HAS_TEXT && hintSelection)
+            ) {
+                return ""
+            }
         }
 
-        // Extra guard for WhatsApp's composer EditText when hintText isn't populated separately
-        val resId = node.viewIdResourceName
-        if (resId != null && resId.contains(":id/entry") && emptyCursor &&
-            (raw.equals("Message", ignoreCase = true) || raw.equals("Type a message", ignoreCase = true))
+        val lower = rawClean.lowercase()
+        if (isWhatsApp && lower in KNOWN_WHATSAPP_PLACEHOLDERS &&
+            (composerState == ComposerState.EMPTY_PLACEHOLDER ||
+                (composerState != ComposerState.HAS_TEXT && hintSelection))
         ) {
             return ""
         }
 
+        // Narrow fallback for other chat apps when hintText isn't exposed separately
+        if (!isWhatsApp && hint.isEmpty() && lower in GENERIC_CHAT_PLACEHOLDERS && hintSelection) {
+            return ""
+        }
+
         return raw
+    }
+
+    private fun detectWhatsAppComposerState(node: AccessibilityNodeInfo, pkg: String): ComposerState {
+        if (pkg.isEmpty()) return ComposerState.UNKNOWN
+        val root = try {
+            node.window?.root ?: rootInActiveWindow
+        } catch (_: Throwable) {
+            rootInActiveWindow
+        } ?: return ComposerState.UNKNOWN
+
+        return try {
+            val sendVisible = root.findAccessibilityNodeInfosByViewId("$pkg:id/send")
+                ?.any { it.isVisibleToUser } == true
+            if (sendVisible) {
+                return ComposerState.HAS_TEXT
+            }
+            val voiceVisible = root.findAccessibilityNodeInfosByViewId("$pkg:id/voice_note_btn")
+                ?.any { it.isVisibleToUser } == true
+            if (voiceVisible) {
+                ComposerState.EMPTY_PLACEHOLDER
+            } else {
+                ComposerState.UNKNOWN
+            }
+        } catch (_: Throwable) {
+            ComposerState.UNKNOWN
+        }
+    }
+
+    private fun normalizeText(cs: CharSequence?): String {
+        if (cs.isNullOrEmpty()) return ""
+        return cs.toString()
+            .replace('\u00A0', ' ')
+            .replace("\u200B", "")
+            .replace("\u200C", "")
+            .replace("\u200D", "")
+            .replace("\uFEFF", "")
+            .replace("\u2060", "")
+            .trim()
+    }
+
+    private enum class ComposerState {
+        EMPTY_PLACEHOLDER,
+        HAS_TEXT,
+        UNKNOWN
     }
 
     private fun applySetText(node: AccessibilityNodeInfo, updated: String, cursor: Int): Boolean {
@@ -433,5 +508,20 @@ class PenutAccessibilityService : AccessibilityService() {
         }
 
         fun insertText(text: String): Boolean = instance?.performInsert(text) ?: false
+
+        private val KNOWN_WHATSAPP_PLACEHOLDERS = setOf(
+            "message",
+            "type a message",
+            "write a message",
+            "send a message",
+            "reply",
+            "add a caption",
+            "add a caption..."
+        )
+
+        private val GENERIC_CHAT_PLACEHOLDERS = setOf(
+            "message",
+            "type a message"
+        )
     }
 }
