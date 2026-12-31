@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimal capsule ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34,54C34,42.95 42.95,34 54,34C65.05,34 74,42.95 74,54C74,65.05 65.05,74 54,74C42.95,74 34,65.05 34,54Z"
+        android:strokeWidth="2.5"
+        android:strokeColor="#2C2C32" />
+    <!-- Left waveform bar -->
+    <path
+        android:fillColor="#F4F4F6"
+        android:pathData="M43,48.5a2.5,2.5 0 0,1 5,0v11a2.5,2.5 0 0,1 -5,0z" />
+    <!-- Center warm sand accent bar -->
+    <path
+        android:fillColor="#D4A373"
+        android:pathData="M51.5,42a2.5,2.5 0 0,1 5,0v24a2.5,2.5 0 0,1 -5,0z" />
+    <!-- Right waveform bar -->
+    <path
+        android:fillColor="#F4F4F6"
+        android:pathData="M60,48.5a2.5,2.5 0 0,1 5,0v11a2.5,2.5 0 0,1 -5,0z" />
+</vector>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Penut Flow</string>
+    <string name="accessibility_service_label">Penut Flow Auto-Insert</string>
+    <string name="accessibility_service_description">Inserts transcribed speech directly into the active text field across apps. Audio is processed locally on your device.</string>
+    <string name="notif_channel_name">Overlay</string>
+    <string name="notif_channel_desc">Keeps the floating dictation control active</string>
+</resources>
